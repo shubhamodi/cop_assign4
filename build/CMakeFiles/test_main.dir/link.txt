@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_main.dir/tests/test_main.cpp.o -o test_main  libdataframelib.a /usr/local/lib/libparquet.1700.0.0.dylib /usr/local/lib/libarrow.1700.0.0.dylib /usr/local/lib/libgvc.dylib /usr/local/lib/libcgraph.dylib

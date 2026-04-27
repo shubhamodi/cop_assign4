@@ -1,0 +1,56 @@
+[
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/utils.cpp.o -c /Users/shubham/assign4/project/src/utils.cpp",
+  "file": "/Users/shubham/assign4/project/src/utils.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/utils.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/expression.cpp.o -c /Users/shubham/assign4/project/src/expression.cpp",
+  "file": "/Users/shubham/assign4/project/src/expression.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/expression.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/eager_dataframe.cpp.o -c /Users/shubham/assign4/project/src/eager_dataframe.cpp",
+  "file": "/Users/shubham/assign4/project/src/eager_dataframe.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/eager_dataframe.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/lazy_dataframe.cpp.o -c /Users/shubham/assign4/project/src/lazy_dataframe.cpp",
+  "file": "/Users/shubham/assign4/project/src/lazy_dataframe.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/lazy_dataframe.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/grouped_dataframe.cpp.o -c /Users/shubham/assign4/project/src/grouped_dataframe.cpp",
+  "file": "/Users/shubham/assign4/project/src/grouped_dataframe.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/grouped_dataframe.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/io.cpp.o -c /Users/shubham/assign4/project/src/io.cpp",
+  "file": "/Users/shubham/assign4/project/src/io.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/io.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/dag.cpp.o -c /Users/shubham/assign4/project/src/dag.cpp",
+  "file": "/Users/shubham/assign4/project/src/dag.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/dag.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++ -DHAVE_GRAPHVIZ_LIB=1 -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/dataframelib.dir/src/optimizer.cpp.o -c /Users/shubham/assign4/project/src/optimizer.cpp",
+  "file": "/Users/shubham/assign4/project/src/optimizer.cpp",
+  "output": "CMakeFiles/dataframelib.dir/src/optimizer.cpp.o"
+},
+{
+  "directory": "/Users/shubham/assign4/project/build",
+  "command": "/usr/bin/c++  -I/Users/shubham/assign4/project/include -std=gnu++17 -o CMakeFiles/test_main.dir/tests/test_main.cpp.o -c /Users/shubham/assign4/project/tests/test_main.cpp",
+  "file": "/Users/shubham/assign4/project/tests/test_main.cpp",
+  "output": "CMakeFiles/test_main.dir/tests/test_main.cpp.o"
+}
+]
