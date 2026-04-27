@@ -1,0 +1,472 @@
+# DataFrameLib — Implementation Plan
+
+Build a high-performance C++ DataFrame library with eager/lazy execution and query optimization, using Apache Arrow for columnar storage and I/O.
+
+## Project Structure
+
+```
+project/
+├── CMakeLists.txt
+├── README.md
+├── include/
+│   └── dataframelib/
+│       ├── dataframelib.h          # Umbrella header
+│       ├── expression.h            # Expr, col(), lit(), operators
+│       ├── eager_dataframe.h       # EagerDataFrame class
+│       ├── lazy_dataframe.h        # LazyDataFrame class
+│       ├── grouped_dataframe.h     # GroupedEagerDataFrame / GroupedLazyDataFrame
+│       ├── io.h                    # Free functions: read_csv, scan_parquet, etc.
+│       ├── dag.h                   # DAG node types for lazy plans
+│       ├── optimizer.h             # QueryOptimizer
+│       └── utils.h                 # Arrow helpers, type promotion, null handling
+├── src/
+│   ├── expression.cpp
+│   ├── eager_dataframe.cpp
+│   ├── lazy_dataframe.cpp
+│   ├── grouped_dataframe.cpp
+│   ├── io.cpp
+│   ├── dag.cpp
+│   ├── optimizer.cpp
+│   └── utils.cpp
+└── tests/
+    └── test_main.cpp               # Basic smoke tests
+```
+
+---
+
+## Phase 1 — Build System & Utilities
+
+### [NEW] CMakeLists.txt
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(DataFrameLib LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Arrow REQUIRED)
+find_package(Parquet REQUIRED)
+# Graphviz found via pkg-config or manual path
+find_library(GVC_LIB gvc)
+find_library(CGRAPH_LIB cgraph)
+
+add_library(dataframelib
+  src/expression.cpp src/eager_dataframe.cpp src/lazy_dataframe.cpp
+  src/grouped_dataframe.cpp src/io.cpp src/dag.cpp src/optimizer.cpp src/utils.cpp
+)
+target_include_directories(dataframelib PUBLIC include)
+target_link_libraries(dataframelib PUBLIC
+  Arrow::arrow_shared Parquet::parquet_shared ${GVC_LIB} ${CGRAPH_LIB}
+)
+```
+
+### [NEW] include/dataframelib/utils.h
+
+- `arrow::DataTypeId resolve_promotion(dt1, dt2)` — int+float→float
+- `std::shared_ptr<arrow::Array> cast_array(arr, target_type)`
+- `void check_type_compat(dt1, dt2, op_name)` — throws on string+numeric etc.
+- Arrow Status/Result helpers (macros wrapping `ARROW_ASSIGN_OR_RAISE`)
+
+---
+
+## Phase 2 — Expression System
+
+### [NEW] include/dataframelib/expression.h
+
+The `Expr` class is a shared-pointer wrapper around an internal `ExprNode` tree:
+
+```cpp
+enum class ExprNodeType {
+  Column, Literal, Alias,
+  // Arithmetic
+  Add, Sub, Mul, Div, Mod, Abs,
+  // Comparison
+  Eq, Ne, Lt, Le, Gt, Ge,
+  // Boolean
+  And, Or, Not,
+  // Null checks
+  IsNull, IsNotNull,
+  // String
+  Length, Contains, StartsWith, EndsWith, ToLower, ToUpper,
+  // Aggregation
+  Sum, Mean, Count, Min, Max
+};
+
+struct ExprNode {
+  ExprNodeType type;
+  std::string name;                              // col name or alias
+  std::shared_ptr<arrow::Scalar> literal_value;  // for Literal
+  std::vector<std::shared_ptr<ExprNode>> children;
+};
+
+class Expr {
+  std::shared_ptr<ExprNode> node_;
+public:
+  // Arithmetic operators (return new Expr)
+  Expr operator+(const Expr& rhs) const;
+  Expr operator-(const Expr& rhs) const;
+  Expr operator*(const Expr& rhs) const;
+  Expr operator/(const Expr& rhs) const;
+  Expr operator%(const Expr& rhs) const;
+  Expr abs() const;
+
+  // Comparison operators
+  Expr operator==(const Expr& rhs) const;
+  Expr operator!=(const Expr& rhs) const;
+  Expr operator<(const Expr& rhs) const;
+  Expr operator<=(const Expr& rhs) const;
+  Expr operator>(const Expr& rhs) const;
+  Expr operator>=(const Expr& rhs) const;
+
+  // Boolean operators
+  Expr operator&(const Expr& rhs) const;
+  Expr operator|(const Expr& rhs) const;
+  Expr operator~() const;
+
+  // Null checks
+  Expr is_null() const;
+  Expr is_not_null() const;
+
+  // String functions
+  Expr length() const;
+  Expr contains(const std::string& s) const;
+  Expr starts_with(const std::string& s) const;
+  Expr ends_with(const std::string& s) const;
+  Expr to_lower() const;
+  Expr to_upper() const;
+
+  // Aggregation
+  Expr sum() const;
+  Expr mean() const;
+  Expr count() const;
+  Expr min() const;
+  Expr max() const;
+
+  // Alias
+  Expr alias(const std::string& name) const;
+};
+
+// Free functions
+Expr col(const std::string& name);
+Expr lit(int64_t value);
+Expr lit(double value);
+Expr lit(const std::string& value);
+Expr lit(bool value);
+```
+
+### [NEW] src/expression.cpp
+
+**Evaluation engine** — `evaluate(Expr, arrow::RecordBatch) → arrow::ChunkedArray`:
+- Recursively walks the `ExprNode` tree
+- `Column` → lookup in RecordBatch by name
+- `Literal` → `arrow::MakeArrayFromScalar` to broadcast
+- Arithmetic → `arrow::compute::CallFunction("add"/"subtract"/"multiply"/...)` with type promotion
+- Comparison → `arrow::compute::CallFunction("equal"/"less"/...)`
+- Boolean → `arrow::compute::CallFunction("and"/"or"/"invert")`
+- String → `arrow::compute::CallFunction("utf8_length"/"utf8_lower"/...)`
+- Aggregation → `arrow::compute::CallFunction("sum"/"mean"/...)` returns Scalar
+- Null propagation handled natively by Arrow compute kernels
+
+---
+
+## Phase 3 — EagerDataFrame
+
+### [NEW] include/dataframelib/eager_dataframe.h
+
+```cpp
+class EagerDataFrame {
+  std::shared_ptr<arrow::Table> table_;
+public:
+  explicit EagerDataFrame(std::shared_ptr<arrow::Table> table);
+
+  // Operations (return new EagerDataFrame — immutable API)
+  EagerDataFrame select(const std::vector<std::string>& columns) const;
+  EagerDataFrame filter(const Expr& predicate) const;
+  EagerDataFrame with_column(const std::string& name, const Expr& expr) const;
+  GroupedEagerDataFrame group_by(const std::vector<std::string>& keys) const;
+  EagerDataFrame sort(const std::vector<std::string>& columns, bool ascending = true) const;
+  EagerDataFrame head(int n) const;
+  EagerDataFrame join(const EagerDataFrame& other,
+                      const std::vector<std::string>& on,
+                      const std::string& how) const;
+
+  // I/O
+  void write_csv(const std::string& path) const;
+  void write_parquet(const std::string& path) const;
+
+  // Accessors
+  std::shared_ptr<arrow::Table> table() const;
+  int64_t num_rows() const;
+  int num_columns() const;
+  std::vector<std::string> column_names() const;
+};
+```
+
+### [NEW] src/eager_dataframe.cpp
+
+Key implementation strategies:
+- **select**: `arrow::Table::SelectColumns` or rebuild Table from selected ChunkedArrays
+- **filter**: Evaluate predicate Expr → boolean array, then `arrow::compute::CallFunction("filter", {table, mask})`
+- **with_column**: Evaluate Expr, append/replace column in table via `Table::SetColumn` / `Table::AddColumn`
+- **sort**: `arrow::compute::CallFunction("sort_indices", {table}, &sort_options)` → `take`
+- **head**: `table->Slice(0, n)`
+- **join**: Use hash-join via Arrow Acero `HashJoinNodeOptions`, or implement manually using hash maps for inner/left/right/outer joins
+- **group_by + aggregate**: Returns `GroupedEagerDataFrame` which stores keys; aggregate builds result via Arrow compute hash aggregation
+
+---
+
+## Phase 4 — LazyDataFrame & DAG
+
+### [NEW] include/dataframelib/dag.h
+
+```cpp
+enum class DagNodeType {
+  ScanCSV, ScanParquet, FromColumns,
+  Select, Filter, WithColumn,
+  GroupBy, Aggregate, Join, Sort, Head,
+  SinkCSV, SinkParquet
+};
+
+struct DagNode {
+  int id;
+  DagNodeType type;
+
+  // Payload (variant-like, use std::variant or tagged union)
+  std::string path;                              // for Scan/Sink
+  std::vector<std::string> columns;              // for Select, GroupBy, Sort
+  Expr predicate;                                // for Filter
+  std::string col_name; Expr col_expr;           // for WithColumn
+  std::string join_how;                          // for Join
+  std::vector<std::string> join_on;
+  std::vector<std::pair<std::string, Expr>> agg_map; // for Aggregate
+  bool ascending;                                // for Sort
+  int limit;                                     // for Head
+
+  std::vector<std::shared_ptr<DagNode>> inputs;  // parent edges (data deps)
+};
+```
+
+### [NEW] include/dataframelib/lazy_dataframe.h
+
+```cpp
+class LazyDataFrame {
+  std::shared_ptr<DagNode> plan_;  // root of the DAG
+public:
+  explicit LazyDataFrame(std::shared_ptr<DagNode> plan);
+
+  LazyDataFrame select(const std::vector<std::string>& columns) const;
+  LazyDataFrame filter(const Expr& predicate) const;
+  LazyDataFrame with_column(const std::string& name, const Expr& expr) const;
+  GroupedLazyDataFrame group_by(const std::vector<std::string>& keys) const;
+  LazyDataFrame sort(const std::vector<std::string>& columns, bool ascending = true) const;
+  LazyDataFrame head(int n) const;
+  LazyDataFrame join(const LazyDataFrame& other,
+                     const std::vector<std::string>& on,
+                     const std::string& how) const;
+
+  // Trigger execution
+  EagerDataFrame collect() const;
+
+  // Sink (lazy write)
+  void sink_csv(const std::string& path) const;
+  void sink_parquet(const std::string& path) const;
+
+  // DAG visualization
+  void explain(const std::string& path) const;
+
+  std::shared_ptr<DagNode> plan() const;
+};
+```
+
+### [NEW] src/lazy_dataframe.cpp
+
+- Each method **appends a new DagNode** to the plan (no execution)
+- `collect()` calls `QueryOptimizer::optimize(plan_)` then executes the DAG bottom-up:
+  1. Topological sort of the DAG
+  2. Execute leaf nodes (Scan) first → produce `arrow::Table`
+  3. Walk up, each node takes parent results as input, produces output Table
+  4. Final node's result is returned as `EagerDataFrame`
+
+### [NEW] src/dag.cpp
+
+- `explain()` implementation using Graphviz C API:
+  1. Walk DAG, create `Agnode_t` for each `DagNode` with label = type + params
+  2. Create `Agedge_t` for each input dependency
+  3. `gvLayout(gvc, g, "dot")` → `gvRenderFilename(gvc, g, "png", path)`
+- Alternative fallback: Write DOT file, call `system("dot -Tpng ...")`
+
+---
+
+## Phase 5 — Query Optimizer
+
+### [NEW] include/dataframelib/optimizer.h
+
+```cpp
+class QueryOptimizer {
+public:
+  static std::shared_ptr<DagNode> optimize(std::shared_ptr<DagNode> plan);
+
+private:
+  static std::shared_ptr<DagNode> predicate_pushdown(std::shared_ptr<DagNode> node);
+  static std::shared_ptr<DagNode> projection_pushdown(std::shared_ptr<DagNode> node);
+  static std::shared_ptr<DagNode> constant_folding(std::shared_ptr<DagNode> node);
+  static std::shared_ptr<DagNode> expression_simplification(std::shared_ptr<DagNode> node);
+  static std::shared_ptr<DagNode> limit_pushdown(std::shared_ptr<DagNode> node);
+};
+```
+
+### [NEW] src/optimizer.cpp
+
+**5 optimizations:**
+
+| Optimization | Rule | Example |
+|---|---|---|
+| **Predicate Pushdown** | Move Filter nodes below Join/Select toward Scan | `Scan → Join → Filter(x>5)` becomes `Scan → Filter(x>5) → Join` |
+| **Projection Pushdown** | Insert column pruning at Scan so only needed columns are read | If only `name, salary` used, Scan reads only those 2 cols |
+| **Constant Folding** | Evaluate `lit(2) + lit(3)` → `lit(5)` at plan time | `col("x") + lit(2) + lit(3)` → `col("x") + lit(5)` |
+| **Expression Simplification** | Simplify identity/absorbing ops | `x * 1 + 0` → `x`, `x & true` → `x` |
+| **Limit Pushdown** | Push `Head(n)` below Sort when safe, or into Scan | `Scan → Filter → Head(10)` keeps limit early |
+
+Implementation approach — multi-pass tree rewriting:
+1. Walk DAG bottom-up, clone nodes (immutable transforms)
+2. Apply each optimization pass in sequence
+3. Return optimized DAG root
+
+---
+
+## Phase 6 — I/O Free Functions
+
+### [NEW] include/dataframelib/io.h
+
+```cpp
+// Eager I/O
+EagerDataFrame read_csv(const std::string& path);
+EagerDataFrame read_parquet(const std::string& path);
+EagerDataFrame from_columns(
+    const std::map<std::string, std::vector<std::variant<int64_t, double, std::string, bool>>>& map);
+
+// Lazy I/O
+LazyDataFrame scan_csv(const std::string& path);
+LazyDataFrame scan_parquet(const std::string& path);
+```
+
+### [NEW] src/io.cpp
+
+- `read_csv`: `arrow::io::ReadableFile::Open` → `arrow::csv::TableReader::Make` → `.Read()`
+- `read_parquet`: `parquet::arrow::OpenFile` → `ReadTable`
+- `write_csv`: `arrow::csv::WriteCSV(table, ...)`
+- `write_parquet`: `parquet::arrow::WriteTable(table, pool, output_stream, chunk_size)`
+- `scan_csv/scan_parquet`: Create a `DagNode{ScanCSV/ScanParquet}` leaf, return `LazyDataFrame`
+- `from_columns`: Build Arrow arrays from vectors, construct Table
+
+---
+
+## Phase 7 — Grouped DataFrames
+
+### [NEW] include/dataframelib/grouped_dataframe.h
+
+```cpp
+class GroupedEagerDataFrame {
+  std::shared_ptr<arrow::Table> table_;
+  std::vector<std::string> keys_;
+public:
+  EagerDataFrame aggregate(
+      const std::vector<std::pair<std::string, Expr>>& agg_map) const;
+};
+
+class GroupedLazyDataFrame {
+  std::shared_ptr<DagNode> plan_;
+  std::vector<std::string> keys_;
+public:
+  LazyDataFrame aggregate(
+      const std::vector<std::pair<std::string, Expr>>& agg_map) const;
+};
+```
+
+### Implementation
+
+- **Eager**: Use Arrow's hash-group-by compute functions or manual approach:
+  1. Build a hash map: key-tuple → vector of row indices
+  2. For each group, extract sub-table, evaluate aggregation Expr
+  3. Assemble result Table with key columns + aggregated columns
+- **Lazy**: Append `GroupBy` + `Aggregate` DagNodes to the plan
+
+---
+
+## Architecture Diagram
+
+```mermaid
+graph TD
+    A["User Code"] --> B["Free Functions<br/>read_csv / scan_csv / col / lit"]
+    B --> C["EagerDataFrame"]
+    B --> D["LazyDataFrame"]
+    C --> E["Expression Evaluator"]
+    E --> F["Arrow Compute Kernels"]
+    F --> G["Arrow Tables / Arrays"]
+    D --> H["DAG Builder"]
+    H --> I["QueryOptimizer"]
+    I --> J["Optimized DAG"]
+    J --> K["DAG Executor"]
+    K --> E
+    J --> L["Graphviz explain()"]
+    L --> M["PNG Output"]
+    G --> N["Arrow I/O<br/>CSV / Parquet"]
+```
+
+---
+
+## Key Design Decisions
+
+1. **Immutable API** — All DataFrame operations return new objects (no mutation). This enables safe DAG sharing in lazy mode.
+
+2. **Arrow-native storage** — `arrow::Table` is the sole in-memory representation. No custom column storage.
+
+3. **Expression tree** — `Expr` wraps a `shared_ptr<ExprNode>` tree. Evaluated lazily against a RecordBatch/Table using Arrow compute.
+
+4. **DAG as linked nodes** — Each `DagNode` holds `shared_ptr` to its input nodes, forming a natural DAG. Optimizer clones and rewires nodes.
+
+5. **RAII & smart pointers everywhere** — No raw `new`/`delete`. All objects managed via `shared_ptr` / `unique_ptr`. Move semantics for large data transfers.
+
+6. **Graphviz via system call** — Write `.dot` file then invoke `dot -Tpng` for maximum portability. Fallback to C API if available.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+
+```bash
+mkdir build && cd build
+cmake .. && make -j$(nproc)
+./tests/test_main
+```
+
+Test cases covering:
+- CSV/Parquet round-trip read/write
+- select, filter, with_column, sort, head on eager
+- group_by + aggregate (sum, mean, count, min, max)
+- join (inner, left, right, outer)
+- Expression arithmetic, comparison, boolean, string, null handling
+- Type promotion (int + float = float)
+- Lazy collect produces same results as eager
+- Optimizer correctness (optimized plan = same output as unoptimized)
+- explain() produces a valid PNG file
+
+### Manual Verification
+
+- Inspect generated DAG PNGs for correct graph structure
+- Benchmark optimized vs unoptimized on large datasets
+- Valgrind / AddressSanitizer for memory leak detection
+
+---
+
+## Open Questions
+
+> [!IMPORTANT]
+> 1. **`aggregate` API signature** — The PDF shows `df.aggregate({"x":"sum"})` (map of column→agg-name) but also `col("salary").mean()` (Expr-based). I'll support both: a simple string map `{col_name: "sum"/"mean"/...}` AND a vector of `pair<string, Expr>` for the richer form. Does this seem right?
+
+> [!IMPORTANT]
+> 2. **Join implementation** — Arrow's Acero engine provides hash joins but may require specific Arrow version (12+). If Acero isn't available, I'll implement join manually with hash maps. Should I target a specific Arrow version?
+
+> [!NOTE]
+> 3. **`from_columns` signature** — The PDF doesn't specify exact types for the column map. I'll use `std::map<std::string, std::shared_ptr<arrow::Array>>` for maximum flexibility with Arrow types.

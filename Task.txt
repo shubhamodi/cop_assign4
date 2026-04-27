@@ -1,0 +1,39 @@
+# DataFrameLib — Task Tracker
+
+## Phase 1: Build System & Utilities
+- [ ] CMakeLists.txt
+- [ ] include/dataframelib/utils.h
+- [ ] src/utils.cpp
+
+## Phase 2: Expression System
+- [ ] include/dataframelib/expression.h
+- [ ] src/expression.cpp
+
+## Phase 3: EagerDataFrame
+- [ ] include/dataframelib/eager_dataframe.h
+- [ ] src/eager_dataframe.cpp
+
+## Phase 4: LazyDataFrame & DAG
+- [ ] include/dataframelib/dag.h
+- [ ] include/dataframelib/lazy_dataframe.h
+- [ ] src/dag.cpp
+- [ ] src/lazy_dataframe.cpp
+
+## Phase 5: Query Optimizer
+- [ ] include/dataframelib/optimizer.h
+- [ ] src/optimizer.cpp
+
+## Phase 6: I/O Free Functions
+- [ ] include/dataframelib/io.h
+- [ ] src/io.cpp
+
+## Phase 7: Grouped DataFrames
+- [ ] include/dataframelib/grouped_dataframe.h
+- [ ] src/grouped_dataframe.cpp
+
+## Phase 8: Integration & Umbrella Header
+- [ ] include/dataframelib/dataframelib.h
+
+## Phase 9: Verification
+- [ ] Build succeeds
+- [ ] Basic smoke tests pass
